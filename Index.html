@@ -1,0 +1,333 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CRC Error Detection Visualizer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #111827; /* bg-gray-900 */
+            color: #f3f4f6; /* text-gray-200 */
+        }
+        .font-mono {
+            font-family: 'Roboto Mono', monospace;
+        }
+        .bit {
+            display: inline-block;
+            width: 2rem;
+            height: 2rem;
+            line-height: 2rem;
+            text-align: center;
+            border: 1px solid #4b5563; /* border-gray-600 */
+            margin: 0.125rem;
+            border-radius: 0.25rem;
+            transition: all 0.3s ease-in-out;
+            font-weight: 500;
+        }
+        .bit-sm {
+             width: 1.5rem;
+             height: 1.5rem;
+             line-height: 1.5rem;
+        }
+        .bit-group {
+            display: flex;
+            flex-wrap: wrap;
+            padding: 0.25rem;
+            margin-bottom: 0.5rem;
+        }
+        .highlight-dividend { background-color: #374151; /* bg-gray-700 */ }
+        .highlight-xor-a { background-color: #be123c; /* bg-rose-700 */ }
+        .highlight-xor-b { background-color: #1d4ed8; /* bg-blue-700 */ }
+        .highlight-result {
+            transform: scale(1.2);
+            border-color: #16a34a; /* border-green-500 */
+        }
+        .log-panel {
+            background-color: #1f2937; /* bg-gray-800 */
+            border-radius: 0.5rem;
+            padding: 1rem;
+            height: 200px;
+            overflow-y: auto;
+            font-size: 0.875rem;
+            border: 1px solid #4b5563; /* border-gray-600 */
+        }
+        .log-panel p { margin-bottom: 0.5rem; }
+        .log-panel .op { color: #eab308; } /* text-yellow-500 */
+        .log-panel .val { color: #34d399; } /* text-emerald-400 */
+        .log-panel .err { color: #f87171; } /* text-red-400 */
+        .log-panel .succ { color: #4ade80; } /* text-green-400 */
+        .card {
+            background-color: #1f2937; /* bg-gray-800 */
+            border: 1px solid #374151; /* border-gray-700 */
+            border-radius: 0.75rem;
+            padding: 1.5rem;
+            box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+        }
+        .fade-in {
+            animation: fadeIn 0.5s ease-in-out;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .codeword-bit {
+            cursor: pointer;
+        }
+        .codeword-bit.error {
+            background-color: #ef4444; /* bg-red-500 */
+            color: white;
+            border-color: #ef4444; /* border-red-500 */
+        }
+    </style>
+</head>
+<body class="p-4 sm:p-6 md:p-8">
+    <div class="max-w-7xl mx-auto">
+
+        <!-- Header -->
+        <header class="text-center mb-8">
+            <h1 class="text-3xl sm:text-4xl font-bold text-white">CRC Error Detection Visualizer</h1>
+            <p class="text-lg text-gray-400 mt-2">An interactive animation of the CRC algorithm.</p>
+        </header>
+
+        <!-- Controls -->
+        <div class="card mb-8">
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-6 items-end">
+                <div>
+                    <label for="message" class="block mb-2 text-sm font-medium text-gray-300">Data Message (Binary)</label>
+                    <input type="text" id="message" class="font-mono bg-gray-700 border border-gray-600 text-white text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5" value="10011101">
+                </div>
+                <div>
+                    <label for="generator" class="block mb-2 text-sm font-medium text-gray-300">Generator Polynomial (Binary)</label>
+                    <input type="text" id="generator" class="font-mono bg-gray-700 border border-gray-600 text-white text-sm rounded-lg focus:ring-blue-500 focus:border-blue-500 block w-full p-2.5" value="1011">
+                </div>
+                <button id="startBtn" class="w-full md:w-auto bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 px-5 rounded-lg transition duration-300">Start Visualization</button>
+            </div>
+            <p id="error-msg" class="text-red-400 mt-4 text-sm"></p>
+        </div>
+
+        <!-- Main Visualization Area -->
+        <div id="visualizer" class="space-y-8">
+            <!-- Populated by JavaScript -->
+        </div>
+    </div>
+
+    <script>
+        // DOM Elements
+        const messageInput = document.getElementById('message');
+        const generatorInput = document.getElementById('generator');
+        const startBtn = document.getElementById('startBtn');
+        const errorMsg = document.getElementById('error-msg');
+        const visualizerDiv = document.getElementById('visualizer');
+
+        const ANIMATION_SPEED = 300; // ms
+
+        // Utility to pause execution
+        const sleep = (ms) => new Promise(res => setTimeout(res, ms));
+
+        // XOR operation for single characters
+        const xor_op = (a, b) => (a === b) ? '0' : '1';
+
+        // Function to render a group of bits
+        const renderBitGroup = (bits, sizeClass = '') => {
+            return `<div class="bit-group">${[...bits].map((bit, index) => `<div id="bit-${index}" class="bit ${sizeClass}">${bit}</div>`).join('')}</div>`;
+        };
+        
+        const renderCodeword = (bits) => {
+             return `<div class="bit-group">${[...bits].map((bit, index) => `<div id="codeword-bit-${index}" class="bit bit-sm codeword-bit" onclick="introduceError(${index})">${bit}</div>`).join('')}</div>`;
+        }
+
+        // Main visualization function for Modulo-2 Division
+        async function visualizeMod2Div(dividend, divisor, logPanelId, dividendDisplayId) {
+            const logPanel = document.getElementById(logPanelId);
+            const dividendDisplay = document.getElementById(dividendDisplayId);
+            
+            const log = (msg) => {
+                logPanel.innerHTML += msg;
+                logPanel.scrollTop = logPanel.scrollHeight;
+            };
+
+            let tempDividend = [...dividend];
+            const divisorLen = divisor.length;
+            const dividendLen = dividend.length;
+
+            log(`<p>Starting Modulo-2 division...</p>`);
+            await sleep(ANIMATION_SPEED * 2);
+
+            for (let i = 0; i <= dividendLen - divisorLen; i++) {
+                // Highlight the current segment of the dividend
+                for (let k = 0; k < divisorLen; k++) {
+                    document.querySelector(`#${dividendDisplayId} #bit-${i+k}`).classList.add('highlight-dividend');
+                }
+                
+                log(`<p>Step ${i + 1}: Current dividend segment is <span class="val">${tempDividend.slice(i, i + divisorLen).join('')}</span>.</p>`);
+                await sleep(ANIMATION_SPEED * 2);
+
+                if (tempDividend[i] === '1') {
+                    log(`<p>Leftmost bit is 1. Performing <span class="op">XOR</span> with generator <span class="val">${divisor}</span>.</p>`);
+                    await sleep(ANIMATION_SPEED);
+                    for (let j = 0; j < divisorLen; j++) {
+                        const dividendBitEl = document.querySelector(`#${dividendDisplayId} #bit-${i+j}`);
+                        
+                        dividendBitEl.classList.add('highlight-xor-a');
+                        await sleep(ANIMATION_SPEED / 2);
+
+                        const originalBit = tempDividend[i + j];
+                        tempDividend[i + j] = xor_op(tempDividend[i + j], divisor[j]);
+                        
+                        dividendBitEl.classList.remove('highlight-xor-a');
+                        dividendBitEl.classList.add('highlight-result');
+                        dividendBitEl.textContent = tempDividend[i + j];
+                        
+                        log(`<p class="pl-4 font-mono">  ${originalBit} XOR ${divisor[j]} = ${tempDividend[i+j]}</p>`);
+
+                        await sleep(ANIMATION_SPEED);
+                        dividendBitEl.classList.remove('highlight-result');
+                    }
+                } else {
+                    log(`<p>Leftmost bit is 0. Skipping XOR operation.</p>`);
+                    await sleep(ANIMATION_SPEED * 2);
+                }
+
+                // Unhighlight the segment
+                for (let k = 0; k < divisorLen; k++) {
+                     document.querySelector(`#${dividendDisplayId} #bit-${i+k}`).classList.remove('highlight-dividend');
+                }
+                await sleep(ANIMATION_SPEED);
+            }
+
+            const remainder = tempDividend.slice(dividendLen - (divisorLen - 1)).join('');
+            log(`<p>Division complete. Remainder (FCS) is <span class="val">${remainder}</span>.</p>`);
+            return remainder;
+        }
+
+        // Main control function
+        startBtn.addEventListener('click', async () => {
+            const message = messageInput.value.trim();
+            const generator = generatorInput.value.trim();
+
+            // --- Validation ---
+            if (!/^[01]+$/.test(message) || !/^[01]+$/.test(generator)) {
+                errorMsg.textContent = 'Error: Message and Generator must be binary strings (containing only 0s and 1s).';
+                return;
+            }
+            if (message.length < generator.length) {
+                errorMsg.textContent = 'Error: Message length must be greater than or equal to generator length.';
+                return;
+            }
+            errorMsg.textContent = '';
+            startBtn.disabled = true;
+            startBtn.textContent = 'Visualizing...';
+            visualizerDiv.innerHTML = '';
+
+
+            // --- 1. Sender Side ---
+            const fcsLen = generator.length - 1;
+            const augmentedMessage = message + '0'.repeat(fcsLen);
+
+            visualizerDiv.innerHTML += `
+                <div class="card fade-in">
+                    <h2 class="text-2xl font-bold mb-4 text-blue-400">1. Sender Side: Frame Generation</h2>
+                    <p class="mb-2"><strong>Original Message:</strong> <span class="font-mono text-emerald-400">${message}</span></p>
+                    <p class="mb-2"><strong>Generator Polynomial:</strong> <span class="font-mono text-emerald-400">${generator}</span></p>
+                    <p class="mb-4">Appending ${fcsLen} zeros to the message to create the augmented message:</p>
+                    <div id="sender-dividend" class="mb-4">${renderBitGroup(augmentedMessage)}</div>
+                    <h3 class="font-semibold mb-2">Calculation Log:</h3>
+                    <div id="sender-log" class="log-panel font-mono"></div>
+                </div>
+            `;
+            await sleep(100); // Allow DOM to render
+
+            const fcs = await visualizeMod2Div(augmentedMessage, generator, 'sender-log', 'sender-dividend');
+            
+            const codeword = message + fcs;
+            const senderLogPanel = document.getElementById('sender-log');
+            senderLogPanel.innerHTML += `<p class="mt-4 text-lg">Calculated FCS is <span class="val font-bold">${fcs}</span>.</p>`;
+            senderLogPanel.innerHTML += `<p>Transmitted Codeword = Message + FCS = <span class="val font-bold">${codeword}</span>.</p>`;
+            senderLogPanel.scrollTop = senderLogPanel.scrollHeight;
+
+            // --- 2. Receiver Side (No Error) ---
+            visualizerDiv.innerHTML += `
+                <div class="card fade-in">
+                    <h2 class="text-2xl font-bold mb-4 text-purple-400">2. Receiver Side: Error-Free Check</h2>
+                    <p class="mb-4">The codeword is transmitted. Assuming no errors occurred.</p>
+                    <p class="mb-2"><strong>Received Codeword:</strong></p>
+                    <div id="receiver-dividend-ok" class="mb-4">${renderBitGroup(codeword)}</div>
+                    <h3 class="font-semibold mb-2">Verification Log:</h3>
+                    <div id="receiver-log-ok" class="log-panel font-mono"></div>
+                </div>
+            `;
+            await sleep(100);
+
+            const remainderNoError = await visualizeMod2Div(codeword, generator, 'receiver-log-ok', 'receiver-dividend-ok');
+            const receiverLogOkPanel = document.getElementById('receiver-log-ok');
+            if (parseInt(remainderNoError, 2) === 0) {
+                receiverLogOkPanel.innerHTML += `<p class="mt-4 text-lg succ font-bold">Result: Remainder is ${remainderNoError}. No error detected. Data is correct. ✅</p>`;
+            } else {
+                receiverLogOkPanel.innerHTML += `<p class="mt-4 text-lg err font-bold">Result: Remainder is ${remainderNoError}. An error occurred! ❌</p>`;
+            }
+            receiverLogOkPanel.scrollTop = receiverLogOkPanel.scrollHeight;
+
+
+            // --- 3. Receiver Side (With Error) ---
+            visualizerDiv.innerHTML += `
+                <div class="card fade-in">
+                    <h2 class="text-2xl font-bold mb-4 text-rose-400">3. Receiver Side: Simulating an Error</h2>
+                    <p class="mb-4">Now, let's simulate a transmission error. <strong class="text-yellow-400">Click on any bit of the codeword below to flip it.</strong></p>
+                    <p class="mb-2"><strong>Codeword to Corrupt:</strong></p>
+                    <div id="codeword-interactive" class="mb-4">${renderCodeword(codeword)}</div>
+                    <div id="error-simulation-result" style="display: none;">
+                        <p class="mb-2"><strong>Corrupted Codeword:</strong></p>
+                        <div id="receiver-dividend-err" class="mb-4"></div>
+                        <h3 class="font-semibold mb-2">Verification Log (with error):</h3>
+                        <div id="receiver-log-err" class="log-panel font-mono"></div>
+                    </div>
+                </div>
+            `;
+
+            startBtn.disabled = false;
+            startBtn.textContent = 'Start Visualization';
+        });
+
+        async function introduceError(bitIndex) {
+            // Prevent multiple clicks
+            const codewordBits = document.querySelectorAll('.codeword-bit');
+            codewordBits.forEach(bit => bit.onclick = null);
+
+            const originalCodeword = Array.from(codewordBits).map(b => b.textContent).join('');
+            let corruptedCodeword = [...originalCodeword];
+            corruptedCodeword[bitIndex] = xor_op(corruptedCodeword[bitIndex], '1');
+            corruptedCodeword = corruptedCodeword.join('');
+            
+            const clickedBit = document.getElementById(`codeword-bit-${bitIndex}`);
+            clickedBit.classList.add('error');
+            clickedBit.textContent = corruptedCodeword[bitIndex];
+
+            const errorSimResultDiv = document.getElementById('error-simulation-result');
+            errorSimResultDiv.style.display = 'block';
+
+            const receiverDividendErrDiv = document.getElementById('receiver-dividend-err');
+            receiverDividendErrDiv.innerHTML = renderBitGroup(corruptedCodeword);
+            
+            const receiverLogErrPanel = document.getElementById('receiver-log-err');
+            receiverLogErrPanel.innerHTML = `<p>Simulating a single-bit error at position ${bitIndex + 1}.</p>`;
+            
+            await sleep(100);
+            
+            const generator = generatorInput.value.trim();
+            const remainderWithError = await visualizeMod2Div(corruptedCodeword, generator, 'receiver-log-err', 'receiver-dividend-err');
+
+            if (parseInt(remainderWithError, 2) === 0) {
+                receiverLogErrPanel.innerHTML += `<p class="mt-4 text-lg succ font-bold">Result: Remainder is ${remainderWithError}. Error was NOT detected! ⚠️</p>`;
+            } else {
+                receiverLogErrPanel.innerHTML += `<p class="mt-4 text-lg err font-bold">Result: Remainder is ${remainderWithError}. Error successfully detected! 🛡️</p>`;
+            }
+            receiverLogErrPanel.scrollTop = receiverLogErrPanel.scrollHeight;
+        }
+    </script>
+</body>
+</html>
+
